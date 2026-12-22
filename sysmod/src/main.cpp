@@ -273,7 +273,7 @@ constinit Patterns ldr_patterns[] = {
 };
 
 constinit Patterns erpt_patterns[] = {
-    { "no_erpt", "0xFD7B02A9FD830091F55B04A9", -4, 0, sub_cond, mov0_ret_patch, mov0_ret_applied, true, 0, FW_VER_ANY }, // FF4305D1 - sub sp, sp, #0x150 patched to E0031F2AC0035FD6 - mov w0, wzr, ret 
+    { "no_erpt", "0xFD830091F55B04A9", -8, 0, sub_cond, mov0_ret_patch, mov0_ret_applied, true, 0, FW_VER_ANY }, // FF4305D1 - sub sp, sp, #0x150 patched to E0031F2AC0035FD6 - mov w0, wzr, ret 
 };
 
 constinit Patterns es_patterns[] = {
@@ -296,7 +296,8 @@ constinit Patterns olsc_patterns[] = {
 
 constinit Patterns nifm_patterns[] = {
     { "ctest_1.0.0-19.0.1", "0x03..AAE003..AA......39....04F8........E0", -29, 0, ctest_cond, ctest_patch, ctest_applied, true, 0, FW_VER_ANY, MAKEHOSVERSION(19,0,1) },
-    { "ctest_20.0.0+", "0x03..AA......AA..................0314AA....14AA", -17, 0, ctest_cond, ctest_patch, ctest_applied, true, 0, MAKEHOSVERSION(20,0,0), FW_VER_ANY },
+    { "ctest_20.0.0+", "0x03..AA......AA..................0314AA....14AA", -17, 0, ctest_cond, ctest_patch, ctest_applied, true, 0, MAKEHOSVERSION(20,0,0), MAKEHOSVERSION(23,5,255) },
+    { "ctest_23.6.0+", "0xF60301AAF40300AA......94F30314AAE00314AA", -20, 0, ctest_cond, ctest_patch, ctest_applied, true, 0, MAKEHOSVERSION(23,6,0), FW_VER_ANY }, // pattern starts after patched bytes
 };
 
 constinit Patterns nim_patterns[] = {
@@ -309,7 +310,7 @@ constinit Patterns nim_patterns[] = {
 };
 
 constinit Patterns ns_patterns[] = {
-    { "force_gamecard_region_to_global", "0x35E8134039F4031F..68020039", 9, 0, strb_cond, strb0_patch, strb0_applied, true, 1, MAKEHOSVERSION(9,0,0), FW_VER_ANY },
+    { "force_gamecard_region_to_global", "0x35E8134039F4031F....020039", 9, 0, strb_cond, strb0_patch, strb0_applied, true, 1, MAKEHOSVERSION(9,0,0), FW_VER_ANY },
 };
 
 // NOTE: add system titles that you want to be patched to this table.

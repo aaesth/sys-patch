@@ -213,6 +213,7 @@ public:
         list->addItem(new tsl::elm::CategoryHeader("NIFM - 010000000000000F"));
         list->addItem(config_ctest1.create_list_item("ctest_1.0.0-19.0.1"));
         list->addItem(config_ctest2.create_list_item("ctest_20.0.0+"));
+        list->addItem(config_ctest3.create_list_item("ctest_23.6.0+"));
 
         list->addItem(new tsl::elm::CategoryHeader("NIM - 0100000000000025"));
         list->addItem(config_nim1.create_list_item("blankcal0crashfix_17.0.0+"));
@@ -249,6 +250,7 @@ public:
     ConfigEntry config_olsc3{"olsc", "olsc_19.0.0+", true};
     ConfigEntry config_ctest1{"nifm", "ctest_1.0.0-19.0.1", true};
     ConfigEntry config_ctest2{"nifm", "ctest_20.0.0+", true};
+    ConfigEntry config_ctest3{"nifm", "ctest_23.6.0+", true};
     ConfigEntry config_nim1{"nim", "blankcal0crashfix_17.0.0+", true};
     ConfigEntry config_nim_fw1{"nim", "blockfirmwareupdates_1.0.0-5.1.0", true};
     ConfigEntry config_nim_fw2{"nim", "blockfirmwareupdates_6.0.0-6.2.0", true};
