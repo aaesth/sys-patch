@@ -97,6 +97,6 @@ Software is built on the shoulders of giants. This tool wouldn't be possible wit
 - DevkitPro (toolchain)
 - [minIni](https://github.com/compuphase/minIni)
 - [libultrahand](https://github.com/ppkantorski/libultrahand)
-- [Niklas080208](https://github.com/Niklas080208) (libultrahand port)
-- [Shoutout to the best switch cfw setup guide](https://rentry.org/SwitchHackingIsEasy)
+- [Niklas080208](https://github.com/Niklas080208) ([libultrahand port](https://github.com/impeeza/sys-patch/pull/41))
+- [Shoutout to the best switch cfw setup guide](https://web.archive.org/web/20240109162117/http://rentry.org/SwitchHackingIsEasy)
 - N
