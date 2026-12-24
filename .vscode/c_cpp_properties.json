@@ -7,7 +7,9 @@
                 "${workspaceFolder}/**",
                 "${DEVKITPRO}/libnx/include/",
                 "${DEVKITPRO}/portlibs/switch/include/",
-                "${workspaceFolder}/overlay/libtesla/include",
+                "${workspaceFolder}/overlay/lib/libultrahand/common",
+                "${workspaceFolder}/overlay/lib/libultrahand/libultra/include",
+                "${workspaceFolder}/overlay/lib/libultrahand/libtesla/include",
                 "${workspaceFolder}/common"
             ],
             "defines": [],
