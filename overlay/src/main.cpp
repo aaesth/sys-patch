@@ -3,12 +3,21 @@
 #include <tesla.hpp>    // The Tesla Header
 #include <string>
 #include <string_view>
+#include <initializer_list>
 #include "minIni/minIni.h"
 
 namespace {
 
 constexpr auto CONFIG_PATH = "/config/sys-patch/config.ini";
 constexpr auto LOG_PATH = "/config/sys-patch/log.ini";
+
+#define F(x) ((x) >> 4) // 8bit -> 4bit
+constexpr tsl::Color colour_syspatch{F(0), F(255), F(200), F(255)};
+constexpr tsl::Color colour_file{F(255), F(177), F(66), F(255)};
+constexpr tsl::Color colour_unpatched{F(250), F(90), F(58), F(255)};
+#undef F
+
+bool g_reboot_needed{}; // set once any option has been changed
 
 auto split_log_value(std::string_view value) -> std::pair<std::string, std::string> {
     if (value.empty()) {
@@ -66,8 +75,8 @@ auto create_dir(const char* path) -> bool {
 }
 
 struct ConfigEntry {
-    ConfigEntry(const char* _section, const char* _key, bool default_value) :
-        section{_section}, key{_key}, value{default_value} {
+    ConfigEntry(const char* _section, const char* _key, bool default_value, u32 _min_fw_ver = 0, u32 _max_fw_ver = 0) :
+        section{_section}, key{_key}, value{default_value}, min_fw_ver{_min_fw_ver}, max_fw_ver{_max_fw_ver} {
             this->load_value_from_ini();
         }
 
@@ -80,21 +89,83 @@ struct ConfigEntry {
         item->setStateChangedListener([this](bool new_value){
             this->value = new_value;
             ini_putl(this->section, this->key, this->value, CONFIG_PATH);
+            g_reboot_needed = true;
         });
         return item;
+    }
+
+    auto is_for_fw(u32 fw_ver) const -> bool {
+        return (!this->min_fw_ver || this->min_fw_ver <= fw_ver) && (!this->max_fw_ver || this->max_fw_ver >= fw_ver);
     }
 
     const char* const section;
     const char* const key;
     bool value;
+    const u32 min_fw_ver; // 0 to ignore
+    const u32 max_fw_ver; // 0 to ignore
 };
 
-class GuiOptions final : public tsl::Gui {
+// returns 0 on failure
+auto get_fw_version() -> u32 {
+    SetSysFirmwareVersion fw{};
+    if (R_FAILED(setsysGetFirmwareVersion(&fw))) {
+        return 0;
+    }
+    return MAKEHOSVERSION(fw.major, fw.minor, fw.micro);
+}
+
+struct PatchStatus {
+    u32 patched;
+    u32 total;
+};
+
+// skipped and disabled patches are not counted
+auto get_patch_status() -> PatchStatus {
+    PatchStatus status{};
+    ini_browse([](const mTCHAR *Section, const mTCHAR *Key, const mTCHAR *Value, void *UserData){
+        auto status = (PatchStatus*)UserData;
+        const std::string_view value{Value};
+
+        if (std::string_view{Section} == "stats" || value.starts_with("Skipped") || value.starts_with("Disabled")) {
+            return 1;
+        }
+
+        status->total++;
+        if (value.starts_with("Patched")) {
+            status->patched++;
+        }
+        return 1;
+    }, &status, LOG_PATH);
+    return status;
+}
+
+class GuiBase : public tsl::Gui {
+public:
+    void update() override {
+        if (g_reboot_needed && !m_reboot_shown) {
+            m_reboot_shown = true;
+            m_frame->setSubtitle("Reboot to apply");
+        }
+    }
+
+protected:
+    auto create_frame() -> tsl::elm::OverlayFrame* {
+        m_frame = new tsl::elm::OverlayFrame("sys-patch", VERSION_WITH_HASH);
+        m_frame->m_showWidget = true;
+        return m_frame;
+    }
+
+private:
+    tsl::elm::OverlayFrame* m_frame{};
+    bool m_reboot_shown{};
+};
+
+class GuiOptions final : public GuiBase {
 public:
     GuiOptions() { }
 
     tsl::elm::Element* createUI() override {
-        auto frame = new tsl::elm::OverlayFrame("sys-patch", VERSION_WITH_HASH);
+        auto frame = create_frame();
         auto list = new tsl::elm::List();
 
         list->addItem(new tsl::elm::CategoryHeader("Options"));
@@ -113,100 +184,81 @@ public:
     ConfigEntry config_version_skip{"options", "version_skip", true};
 };
 
-class GuiToggle final : public tsl::Gui {
+class GuiToggle final : public GuiBase {
 public:
     GuiToggle() { }
 
     tsl::elm::Element* createUI() override {
-        auto frame = new tsl::elm::OverlayFrame("sys-patch", VERSION_WITH_HASH);
+        auto frame = create_frame();
         auto list = new tsl::elm::List();
 
-        list->addItem(new tsl::elm::CategoryHeader("FS - 0100000000000000"));
-        list->addItem(config_noacidsigchk1.create_list_item("noacidsigchk_1.0.0-9.2.0"));
-        list->addItem(config_noacidsigchk2.create_list_item("noacidsigchk_1.0.0-9.2.0"));
-        list->addItem(config_noncasigchk1.create_list_item("noncasigchk_1.0.0-3.0.2"));
-        list->addItem(config_noncasigchk2.create_list_item("noncasigchk_4.0.0-16.1.0"));
-        list->addItem(config_noncasigchk3.create_list_item("noncasigchk_17.0.0+"));
-        list->addItem(config_nocntchk1.create_list_item("nocntchk_1.0.0-18.1.0"));
-        list->addItem(config_nocntchk2.create_list_item("nocntchk_19.0.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("LDR - 0100000000000001"));
-        list->addItem(config_noacidsigchk4.create_list_item("noacidsigchk_10.0.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("ERPT - 010000000000002B"));
-        list->addItem(config_no_erpt.create_list_item("no_erpt"));
-
-        list->addItem(new tsl::elm::CategoryHeader("ES - 0100000000000033"));
-        list->addItem(config_es1.create_list_item("es_1.0.0-8.1.1"));
-        list->addItem(config_es2.create_list_item("es_9.0.0-11.0.1"));
-        list->addItem(config_es3.create_list_item("es_12.0.0-18.1.0"));
-        list->addItem(config_es4.create_list_item("es_19.0.0-21.2.0"));
-        list->addItem(config_es5.create_list_item("es_22.0.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("AM - 0100000000000023"));
-        list->addItem(config_am1.create_list_item("am_homebrew_fix_22.0.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("OLSC - 010000000000003E"));
-        list->addItem(config_olsc1.create_list_item("olsc_6.0.0-14.1.2"));
-        list->addItem(config_olsc2.create_list_item("olsc_15.0.0-18.1.0"));
-        list->addItem(config_olsc3.create_list_item("olsc_19.0.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("NIFM - 010000000000000F"));
-        list->addItem(config_ctest1.create_list_item("ctest_1.0.0-19.0.1"));
-        list->addItem(config_ctest2.create_list_item("ctest_20.0.0+"));
-        list->addItem(config_ctest3.create_list_item("ctest_23.6.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("NIM - 0100000000000025"));
-        list->addItem(config_nim1.create_list_item("blankcal0crashfix_17.0.0+"));
-        list->addItem(config_nim_fw1.create_list_item("blockfirmwareupdates_1.0.0-5.1.0"));
-        list->addItem(config_nim_fw2.create_list_item("blockfirmwareupdates_6.0.0-6.2.0"));
-        list->addItem(config_nim_fw3.create_list_item("blockfirmwareupdates_7.0.0-10.2.0"));
-        list->addItem(config_nim_fw4.create_list_item("blockfirmwareupdates_11.0.0-11.0.1"));
-        list->addItem(config_nim_fw5.create_list_item("blockfirmwareupdates_12.0.0+"));
-
-        list->addItem(new tsl::elm::CategoryHeader("NS - 010000000000001F"));
-        list->addItem(config_ns1.create_list_item("force_gamecard_region_to_global"));
+        add_patches(list, "FS - 0100000000000000", {&config_noacidsigchk1, &config_noncasigchk1, &config_noncasigchk2, &config_noncasigchk3, &config_nocntchk1, &config_nocntchk2});
+        add_patches(list, "LDR - 0100000000000001", {&config_noacidsigchk2});
+        add_patches(list, "ERPT - 010000000000002B", {&config_no_erpt});
+        add_patches(list, "ES - 0100000000000033", {&config_es1, &config_es2, &config_es3, &config_es4, &config_es5});
+        add_patches(list, "AM - 0100000000000023", {&config_am1});
+        add_patches(list, "OLSC - 010000000000003E", {&config_olsc1, &config_olsc2, &config_olsc3});
+        add_patches(list, "NIFM - 010000000000000F", {&config_ctest1, &config_ctest2, &config_ctest3});
+        add_patches(list, "NIM - 0100000000000025", {&config_nim1, &config_nim_fw1, &config_nim_fw2, &config_nim_fw3, &config_nim_fw4, &config_nim_fw5});
+        add_patches(list, "NS - 010000000000001F", {&config_ns1});
 
         frame->setContent(list);
         return frame;
     }
 
-    ConfigEntry config_noacidsigchk1{"fs", "noacidsigchk_1.0.0-9.2.0", true};
-    ConfigEntry config_noacidsigchk2{"fs", "noacidsigchk_1.0.0-9.2.0", true};
-    ConfigEntry config_noncasigchk1{"fs", "noncasigchk_1.0.0-3.0.2", true};
-    ConfigEntry config_noncasigchk2{"fs", "noncasigchk_4.0.0-16.1.0", true};
-    ConfigEntry config_noncasigchk3{"fs", "noncasigchk_17.0.0+", true};
-    ConfigEntry config_nocntchk1{"fs", "nocntchk_1.0.0-18.1.0", true};
-    ConfigEntry config_nocntchk2{"fs", "nocntchk_19.0.0+", true};
-    ConfigEntry config_noacidsigchk4{"ldr", "noacidsigchk_10.0.0+", true};
-    ConfigEntry config_no_erpt{"erpt", "no_erpt", true};
-    ConfigEntry config_es1{"es", "es_1.0.0-8.1.1", true};
-    ConfigEntry config_es2{"es", "es_9.0.0-11.0.1", true};
-    ConfigEntry config_es3{"es", "es_12.0.0-18.1.0", true};
-    ConfigEntry config_es4{"es", "es_19.0.0-21.2.0", true};
-    ConfigEntry config_es5{"es", "es_22.0.0+", true};
-    ConfigEntry config_am1{"am", "am_homebrew_fix_22.0.0+", true};
-    ConfigEntry config_olsc1{"olsc", "olsc_6.0.0-14.1.2", true};
-    ConfigEntry config_olsc2{"olsc", "olsc_15.0.0-18.1.0", true};
-    ConfigEntry config_olsc3{"olsc", "olsc_19.0.0+", true};
-    ConfigEntry config_ctest1{"nifm", "ctest_1.0.0-19.0.1", true};
-    ConfigEntry config_ctest2{"nifm", "ctest_20.0.0+", true};
-    ConfigEntry config_ctest3{"nifm", "ctest_23.6.0+", true};
-    ConfigEntry config_nim1{"nim", "blankcal0crashfix_17.0.0+", true};
-    ConfigEntry config_nim_fw1{"nim", "blockfirmwareupdates_1.0.0-5.1.0", true};
-    ConfigEntry config_nim_fw2{"nim", "blockfirmwareupdates_6.0.0-6.2.0", true};
-    ConfigEntry config_nim_fw3{"nim", "blockfirmwareupdates_7.0.0-10.2.0", true};
-    ConfigEntry config_nim_fw4{"nim", "blockfirmwareupdates_11.0.0-11.0.1", true};
-    ConfigEntry config_nim_fw5{"nim", "blockfirmwareupdates_12.0.0+", true};
-    ConfigEntry config_ns1{"ns", "force_gamecard_region_to_global", true};
+    void add_patches(tsl::elm::List* list, const char* header, std::initializer_list<ConfigEntry*> entries) {
+        bool has_header{};
+        for (auto entry : entries) {
+            // sys-patch tries every patch if version skip is off, so show them all
+            if (m_version_skip && m_fw_version && !entry->is_for_fw(m_fw_version)) {
+                continue;
+            }
+            if (!has_header) {
+                has_header = true;
+                list->addItem(new tsl::elm::CategoryHeader(header));
+            }
+            list->addItem(entry->create_list_item(entry->key));
+        }
+    }
+
+    const u32 m_fw_version{get_fw_version()};
+    const bool m_version_skip{ini_getbool("options", "version_skip", 1, CONFIG_PATH) != 0};
+
+    ConfigEntry config_noacidsigchk1{"fs", "noacidsigchk_1.0.0-9.2.0", true, 0, MAKEHOSVERSION(9, 2, 0)};
+    ConfigEntry config_noncasigchk1{"fs", "noncasigchk_1.0.0-3.0.2", true, MAKEHOSVERSION(1, 0, 0), MAKEHOSVERSION(3, 0, 2)};
+    ConfigEntry config_noncasigchk2{"fs", "noncasigchk_4.0.0-16.1.0", true, MAKEHOSVERSION(4, 0, 0), MAKEHOSVERSION(16, 1, 0)};
+    ConfigEntry config_noncasigchk3{"fs", "noncasigchk_17.0.0+", true, MAKEHOSVERSION(17, 0, 0)};
+    ConfigEntry config_nocntchk1{"fs", "nocntchk_1.0.0-18.1.0", true, MAKEHOSVERSION(1, 0, 0), MAKEHOSVERSION(18, 1, 0)};
+    ConfigEntry config_nocntchk2{"fs", "nocntchk_19.0.0+", true, MAKEHOSVERSION(19, 0, 0)};
+    ConfigEntry config_noacidsigchk2{"ldr", "noacidsigchk_10.0.0+", true, MAKEHOSVERSION(10, 0, 0)};
+    ConfigEntry config_no_erpt{"erpt", "no_erpt", true, MAKEHOSVERSION(10, 0, 0)};
+    ConfigEntry config_es1{"es", "es_1.0.0-8.1.1", true, MAKEHOSVERSION(1, 0, 0), MAKEHOSVERSION(8, 1, 1)};
+    ConfigEntry config_es2{"es", "es_9.0.0-11.0.1", true, MAKEHOSVERSION(9, 0, 0), MAKEHOSVERSION(11, 0, 1)};
+    ConfigEntry config_es3{"es", "es_12.0.0-18.1.0", true, MAKEHOSVERSION(12, 0, 0), MAKEHOSVERSION(18, 1, 0)};
+    ConfigEntry config_es4{"es", "es_19.0.0-21.2.0", true, MAKEHOSVERSION(19, 0, 0), MAKEHOSVERSION(21, 2, 0)};
+    ConfigEntry config_es5{"es", "es_22.0.0+", true, MAKEHOSVERSION(22, 0, 0)};
+    ConfigEntry config_am1{"am", "am_homebrew_fix_22.0.0+", true, MAKEHOSVERSION(22, 0, 0), MAKEHOSVERSION(22, 0, 0)};
+    ConfigEntry config_olsc1{"olsc", "olsc_6.0.0-14.1.2", true, MAKEHOSVERSION(6, 0, 0), MAKEHOSVERSION(14, 1, 2)};
+    ConfigEntry config_olsc2{"olsc", "olsc_15.0.0-18.1.0", true, MAKEHOSVERSION(15, 0, 0), MAKEHOSVERSION(18, 1, 0)};
+    ConfigEntry config_olsc3{"olsc", "olsc_19.0.0+", true, MAKEHOSVERSION(19, 0, 0)};
+    ConfigEntry config_ctest1{"nifm", "ctest_1.0.0-19.0.1", true, 0, MAKEHOSVERSION(19, 0, 1)};
+    ConfigEntry config_ctest2{"nifm", "ctest_20.0.0+", true, MAKEHOSVERSION(20, 0, 0), MAKEHOSVERSION(23, 5, 255)};
+    ConfigEntry config_ctest3{"nifm", "ctest_23.6.0+", true, MAKEHOSVERSION(23, 6, 0)};
+    ConfigEntry config_nim1{"nim", "blankcal0crashfix_17.0.0+", true, MAKEHOSVERSION(17, 0, 0)};
+    ConfigEntry config_nim_fw1{"nim", "blockfirmwareupdates_1.0.0-5.1.0", true, MAKEHOSVERSION(1, 0, 0), MAKEHOSVERSION(5, 1, 0)};
+    ConfigEntry config_nim_fw2{"nim", "blockfirmwareupdates_6.0.0-6.2.0", true, MAKEHOSVERSION(6, 0, 0), MAKEHOSVERSION(6, 2, 0)};
+    ConfigEntry config_nim_fw3{"nim", "blockfirmwareupdates_7.0.0-10.2.0", true, MAKEHOSVERSION(7, 0, 0), MAKEHOSVERSION(10, 2, 0)};
+    ConfigEntry config_nim_fw4{"nim", "blockfirmwareupdates_11.0.0-11.0.1", true, MAKEHOSVERSION(11, 0, 0), MAKEHOSVERSION(11, 0, 1)};
+    ConfigEntry config_nim_fw5{"nim", "blockfirmwareupdates_12.0.0+", true, MAKEHOSVERSION(12, 0, 0)};
+    ConfigEntry config_ns1{"ns", "force_gamecard_region_to_global", true, MAKEHOSVERSION(9, 0, 0)};
 };
 
-class GuiLog final : public tsl::Gui {
+class GuiLog final : public GuiBase {
 public:
     GuiLog() { }
 
     tsl::elm::Element* createUI() override {
-        auto frame = new tsl::elm::OverlayFrame("sys-patch", VERSION_WITH_HASH);
+        auto frame = create_frame();
         auto list = new tsl::elm::List();
 
         if (does_file_exist(LOG_PATH)) {
@@ -228,12 +280,6 @@ public:
                     user->last_section = Section;
                     user->list->addItem(new tsl::elm::CategoryHeader("Log: " + user->last_section));
                 }
-
-                #define F(x) ((x) >> 4) // 8bit -> 4bit
-                constexpr tsl::Color colour_syspatch{F(0), F(255), F(200), F(255)};
-                constexpr tsl::Color colour_file{F(255), F(177), F(66), F(255)};
-                constexpr tsl::Color colour_unpatched{F(250), F(90), F(58), F(255)};
-                #undef F
 
                 if (status.starts_with("Patched")) {
                     const auto is_sys_patch = status.ends_with("(sys-patch)");
@@ -262,12 +308,12 @@ public:
     }
 };
 
-class GuiMain final : public tsl::Gui {
+class GuiMain final : public GuiBase {
 public:
     GuiMain() { }
 
     tsl::elm::Element* createUI() override {
-        auto frame = new tsl::elm::OverlayFrame("sys-patch", VERSION_WITH_HASH);
+        auto frame = create_frame();
         auto list = new tsl::elm::List();
 
         auto options = new tsl::elm::ListItem("Options", ult::DROPDOWN_SYMBOL);
@@ -298,7 +344,15 @@ public:
             return false;
         });
 
-        list->addItem(new tsl::elm::CategoryHeader("Menu"));
+        const auto status = get_patch_status();
+        auto status_header = new tsl::elm::CategoryHeader("Menu");
+        if (status.total) {
+            const auto all_patched = status.patched == status.total;
+            status_header->setValue(std::to_string(status.patched) + "/" + std::to_string(status.total) + " patched", all_patched ? colour_syspatch : colour_unpatched);
+        } else {
+            status_header->setValue(does_file_exist(LOG_PATH) ? "Not patched" : "No log", colour_unpatched);
+        }
+        list->addItem(status_header);
         list->addItem(options);
         list->addItem(toggle);
         list->addItem(log);
